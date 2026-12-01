@@ -179,13 +179,21 @@ export function Navbar({
   const toggleMenu = () => setIsOpen(!isOpen);
 
   useEffect(() => {
+    // Hide on the way down, show on the way up. Moves of a few pixels are
+    // ignored (the reference point only advances once a move counts), so
+    // sub-pixel easing at the end of a smooth scroll can't flicker it.
+    const THRESHOLD = 8;
+    lastScrollY.current = window.scrollY;
     const handleScroll = () => {
       const currentScrollY = window.scrollY;
-      if (currentScrollY > lastScrollY.current && currentScrollY > 200) {
-        setIsVisible(false);
-      } else {
+      if (currentScrollY <= 200) {
         setIsVisible(true);
+        lastScrollY.current = currentScrollY;
+        return;
       }
+      const delta = currentScrollY - lastScrollY.current;
+      if (Math.abs(delta) < THRESHOLD) return;
+      setIsVisible(delta < 0);
       lastScrollY.current = currentScrollY;
     };
 
