@@ -13,7 +13,7 @@ import { Magnetic } from "@/components/motion/Reveal";
  * The hero is a scroll-scrubbed film: a building going from pencil sketch to
  * clay model to finished render (public/assets/hero, exported from the studio
  * video). `d-` frames are 1440px wide for desktop, `m-` 800px for slow
- * connections. Phones held upright get their own portrait film, `p-`
+ * connections. Upright screens (phones, tablets, narrow windows) get their own portrait film, `p-`
  * (720×1280, all 285 frames of the 30fps 9:16 phone cut — sampling it any
  * thinner made the fast camera move read as steps), which runs the same
  * sketch → model → render story and needs no letterboxing.
@@ -90,22 +90,6 @@ const supportsAvif = (): Promise<boolean> => {
 };
 
 const pad3 = (n: number) => String(n).padStart(3, "0");
-
-/** Average colour of a 2px row of a frame (for the portrait bands). */
-let probe: CanvasRenderingContext2D | null = null;
-function edgeColour(img: HTMLImageElement, y: number): string {
-  if (!probe) {
-    const c = document.createElement("canvas");
-    c.width = c.height = 1;
-    probe = c.getContext("2d", { willReadFrequently: true });
-  }
-  if (!probe) return "rgb(245,243,238)";
-  probe.clearRect(0, 0, 1, 1);
-  probe.drawImage(img, 0, Math.max(0, y), img.naturalWidth, 2, 0, 0, 1, 1);
-  const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
-  return `rgb(${r},${g},${b})`;
-}
-const transparentOf = (rgb: string) => rgb.replace("rgb(", "rgba(").replace(")", ",0)");
 
 const STENCIL = {
   landscape: {
@@ -238,13 +222,16 @@ export function HeroSection({ content }: { content?: Record<string, any> }) {
   const [onRender, setOnRender] = useState(false);
   const { openModal } = useStartProjectModal();
 
-  // Which film is loaded depends on the screen's shape, so it is tracked here:
-  // rotating a phone (or resizing a window across the phone breakpoint) swaps
-  // films instead of cropping the 9:16 portrait film to fill a landscape
-  // screen, which is what made the hero look zoomed in.
+  // Which film is loaded depends on the screen's shape, so it is tracked here.
+  // Any screen taller than it is wide (phone, upright tablet, narrow desktop
+  // window) gets the 9:16 film; anything wider gets the 16:9 one. Either way
+  // the frame then covers the stage with only a modest crop. Showing the
+  // 16:9 film whole on an upright screen left bands above and below that had
+  // to be painted in with the frame's edge colours, and those read as faded
+  // bars that flickered as the film scrubbed.
   const [phone, setPhone] = useState<boolean | null>(null);
   useEffect(() => {
-    const mq = window.matchMedia("(max-width: 767px) and (orientation: portrait)");
+    const mq = window.matchMedia("(orientation: portrait)");
     const sync = () => setPhone(mq.matches);
     sync();
     mq.addEventListener("change", sync);
@@ -282,8 +269,6 @@ export function HeroSection({ content }: { content?: Record<string, any> }) {
     const images: (HTMLImageElement | undefined)[] = new Array(film.count);
     const started: boolean[] = new Array(film.count).fill(false);
     const decoded: boolean[] = new Array(film.count).fill(false);
-    /** Edge colours per frame for the portrait bands (read back once each). */
-    const edges: ([string, string] | undefined)[] = new Array(film.count);
     let cancelled = false;
     const seq = { frame: 0 };
     let wasRender = false;
@@ -342,56 +327,18 @@ export function HeroSection({ content }: { content?: Record<string, any> }) {
         }
       }
       if (img) {
+        // The canvas holds the frame at its own size and CSS object-fit:
+        // cover scales and crops it to the stage, so every pixel on screen
+        // is the film itself: no painted bands, nothing to flicker.
         const iw = img.naturalWidth;
         const ih = img.naturalHeight;
-        // Screens taller than the film: cropping it to cover would cut the
-        // building's sides (a sliver of it, for the 16:9 film on a portrait
-        // tablet; the edges of the 9:16 phone film on a 19.5:9 phone). There
-        // the whole frame is drawn at full width and the bands above and
-        // below take the frame's own edge colours, feathered in, so it reads
-        // as one image. The landscape film keeps covering any landscape
-        // screen; it sits above the headline on a portrait one.
-        const vw = canvas.clientWidth || window.innerWidth;
-        const vh = canvas.clientHeight || window.innerHeight;
-        const upright = ih > iw;
-        const portrait = upright ? vw / vh < iw / ih - 0.01 : vw / vh < 1;
-        const cw = iw;
-        const ch = portrait ? Math.round((iw * vh) / vw) : ih;
-        if (canvas.width !== cw || canvas.height !== ch) {
-          canvas.width = cw;
-          canvas.height = ch;
+        if (canvas.width !== iw || canvas.height !== ih) {
+          canvas.width = iw;
+          canvas.height = ih;
           lastDrawn = -1;
         }
         if (shown !== lastDrawn) {
-          if (!portrait) {
-            ctx.drawImage(img, 0, 0);
-          } else {
-            const dy = upright
-              ? Math.round((ch - ih) * 0.45)
-              : Math.max(0, Math.round(ch * 0.4 - ih / 2));
-            let edge = edges[shown];
-            if (!edge) {
-              edge = [edgeColour(img, 0), edgeColour(img, ih - 2)];
-              edges[shown] = edge;
-            }
-            const [top, bottom] = edge;
-            ctx.fillStyle = top;
-            ctx.fillRect(0, 0, cw, dy + 2);
-            ctx.fillStyle = bottom;
-            ctx.fillRect(0, dy + ih - 2, cw, ch - dy - ih + 2);
-            ctx.drawImage(img, 0, dy);
-            const feather = Math.round(ih * 0.14);
-            const g1 = ctx.createLinearGradient(0, dy, 0, dy + feather);
-            g1.addColorStop(0, top);
-            g1.addColorStop(1, transparentOf(top));
-            ctx.fillStyle = g1;
-            ctx.fillRect(0, dy, cw, feather);
-            const g2 = ctx.createLinearGradient(0, dy + ih - feather, 0, dy + ih);
-            g2.addColorStop(0, transparentOf(bottom));
-            g2.addColorStop(1, bottom);
-            ctx.fillStyle = g2;
-            ctx.fillRect(0, dy + ih - feather, cw, feather);
-          }
+          ctx.drawImage(img, 0, 0);
           lastDrawn = shown;
         }
       }
@@ -592,7 +539,7 @@ export function HeroSection({ content }: { content?: Record<string, any> }) {
       });
     }
 
-    // Rotating a phone flips between the cover and the full-width layouts.
+    // Redraw the current frame after a resize.
     const onResize = () => {
       lastDrawn = -1;
       render();
@@ -615,7 +562,7 @@ export function HeroSection({ content }: { content?: Record<string, any> }) {
   return (
     <section id="top" ref={containerRef} className="relative h-[340vh] max-md:h-[220vh] bg-black">
       <div
-        className={`fq-hero-stage sticky top-0 w-full overflow-hidden bg-[url('/assets/hero/d-001.webp?v=4')] max-md:portrait:bg-[url('/assets/hero/p-001.webp?v=4')] bg-cover bg-center flex flex-col justify-center items-center${
+        className={`fq-hero-stage sticky top-0 w-full overflow-hidden bg-[url('/assets/hero/d-001.webp?v=4')] portrait:bg-[url('/assets/hero/p-001.webp?v=4')] bg-cover bg-center flex flex-col justify-center items-center${
           onRender ? " fq-hero-stage--render" : ""
         }`}
       >

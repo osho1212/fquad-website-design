@@ -60,6 +60,10 @@ export function FourFsSection({ content }: { content?: Record<string, any> }) {
   const [isPinned, setIsPinned] = useState(false);
   const activeIndexRef = useRef(0);
   const lastInputRef = useRef(0);
+  // Set while the visitor is scrolling back up. Autoplay only ever moves
+  // forward, so running it then would drag the page down against them (and
+  // flip the navbar between hidden and shown on every advance).
+  const reversingRef = useRef(false);
 
   const numSlides = slides.length;
 
@@ -75,8 +79,15 @@ export function FourFsSection({ content }: { content?: Record<string, any> }) {
     let lastPinned: boolean | null = null;
     let lastIdx = -1;
     let lastPct = -1;
+    let lastY = window.scrollY;
     const measure = () => {
       raf = 0;
+      // Autoplay only scrolls down, so any upward movement is the visitor's.
+      // It pauses autoplay until they head down again.
+      const y = window.scrollY;
+      if (y < lastY - 1) reversingRef.current = true;
+      else if (y > lastY + 1) reversingRef.current = false;
+      lastY = y;
       const el = containerRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
@@ -168,6 +179,7 @@ export function FourFsSection({ content }: { content?: Record<string, any> }) {
 
     const id = window.setInterval(() => {
       if (Date.now() - lastInputRef.current < RESUME_AFTER_INPUT_MS) return;
+      if (reversingRef.current) return;
       const next = activeIndexRef.current + 1;
       if (next >= numSlides) return;
       handleNavigate(next);
